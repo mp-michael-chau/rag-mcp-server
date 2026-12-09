@@ -4,22 +4,31 @@ A locally hosted RAG knowledge base and MCP Server that lets AI coding agents su
 
 ## Prerequisites
 
-- Docker (to run the Qdrant container)
-- Ollama running with the embedding model pulled: `ollama pull bge-m3`
+- macOS (for `RAGStudio.app`, built with SwiftPM / Xcode toolchain)
+- Ollama running locally with the embedding model pulled: `ollama pull bge-m3`
 - Optional models: `ollama pull embeddinggemma-2` (visual retrieval), `ollama pull qwen3.8:27b-mlx` (image descriptions in converted PDFs)
-- Python venv with dependencies installed: `pip install -r requirements.txt`
-- Node.js (only for the optional web UI)
+- Python venv (`.venv`) with dependencies installed: `pip install -r requirements.txt`
 
-## Start Server
+## macOS Native App (`RAGStudio.app`)
+
+`RAGStudio.app` replaces the Docker + web UI stack with a self-contained macOS SwiftUI app and embedded Qdrant Local storage (`qdrant_local/`).
+
+### Build & Launch
 
 ```bash
-docker compose up -d
+# Build macos/build/RAGStudio.app
+bash macos/scripts/build_app.sh
+
+# Or build and install to /Applications/RAGStudio.app
+bash macos/scripts/build_app.sh --install
 ```
 
-Starts the whole stack: Qdrant (pinned `v1.19.1`), the FastAPI backend (`api/`, Docling included), and the web UI. Ollama is expected on the host (models: `bge-m3`, `qwen3.8:27b-mlx`, `embeddinggemma-2` for visual retrieval).
+### App Workflow
 
-- Web UI: http://localhost:3300 (change the `web` port mapping in `docker-compose.yml` if needed)
-- Qdrant dashboard: http://localhost:6333/dashboard
+- **Menu Bar & Background Backend**: Automatically manages the local FastAPI backend (`127.0.0.1:8100`) and Qdrant Local (`qdrant_local/`).
+- **Projects & Review**: Drop PDFs/spreadsheets into `pdf_inbox/{project-id}/` (or upload in-app), convert to Markdown, review/edit side-by-side in `md_review/{project-id}/`, and approve into `my_shared_docs/{project-id}/`.
+- **Index & Search**: Trigger `Rebuild Text Index` / `Rebuild Pages Index` from the Jobs view, monitor live SSE progress, and test hybrid/visual search directly in the Search view.
+- **Settings**: Configure workspace path, Ollama models (with in-app `ollama pull`), and MCP client config.
 
 ## Add & Ingest Documents
 
@@ -75,14 +84,11 @@ Add a rule to each project's AGENTS.md, e.g. for a project whose documents live 
 
 Section-ID search reference: [docs/MCP.md](docs/MCP.md)
 
-## Web UI (optional)
-
-Included in the docker stack above (http://localhost:3300). For development as two dev processes (FastAPI + Next.js), see [docs/WEB_UI.md](docs/WEB_UI.md).
+When `RAGStudio.app` is installed, `rag_mcp_server.py` proxies `search_shared_knowledge` to `127.0.0.1:8100/api/search` and silently wakes `RAGStudio.app` in `--background` mode if the backend is not yet running (set `RAG_MCP_DIRECT=1` to bypass the HTTP proxy and query Qdrant directly).
 
 ## Further Documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — components, ingest/query data flow, key features, directory overview
 - [docs/INGEST.md](docs/INGEST.md) — detailed ingestion notes (review gate, table flattening, resume, spreadsheets, reruns)
 - [docs/MCP.md](docs/MCP.md) — Section-ID search reference
-- [docs/WEB_UI.md](docs/WEB_UI.md) — web UI features, dev setup, notes
 - [docs/VISUAL_RETRIEVAL.md](docs/VISUAL_RETRIEVAL.md) — page-as-image retrieval (indexing, searching, eval)
