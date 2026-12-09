@@ -193,11 +193,9 @@ struct ContentView: View {
     private var detailBody: some View {
         switch selection {
         case .search:
-            VStack { Text("Search View (Task 7)").foregroundStyle(.secondary) }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            SearchView(projects: projects)
         case .jobs:
-            VStack { Text("Jobs View (Task 7)").foregroundStyle(.secondary) }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            JobsView()
         case .project(let pid):
             ProjectDetailView(projectId: pid) {
                 Task { await loadProjects() }

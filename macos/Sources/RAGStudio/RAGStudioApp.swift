@@ -107,7 +107,7 @@ struct RAGStudioApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsPlaceholderView()
+            SettingsView()
                 .environment(backend)
         }
     }
@@ -121,21 +121,5 @@ struct RAGStudioApp: App {
         case .error, .needsWorkspace, .stopped:
             return "exclamationmark.triangle"
         }
-    }
-}
-
-private struct SettingsPlaceholderView: View {
-    @Environment(BackendManager.self) private var backend
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Settings")
-                .font(.title2.bold())
-            Text("Workspace: \(backend.workspacePath)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .padding(20)
-        .frame(width: 480, height: 240)
     }
 }
