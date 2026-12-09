@@ -35,6 +35,7 @@ from qdrant_client.models import (
 from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
 
 import flatten_md_tables
+import rag_config
 import ref_ids
 import sheet_to_md
 
@@ -44,19 +45,11 @@ PDF_INBOX_DIR = str(BASE_DIR / "pdf_inbox")  # Drop PDFs to convert here
 MD_REVIEW_DIR = str(BASE_DIR / "md_review")  # Docling output awaiting user review; moving the finished .md into my_shared_docs IS the approval
 DOCS_DIR = str(BASE_DIR / "my_shared_docs")  # Read-only check: if the finalized md already lives here, skip reconversion
 
-# 2. System settings (env-overridable so the Docker stack can point at service names
-# instead of localhost; defaults keep the bare-metal CLI/dev workflow unchanged)
-QDRANT_HOST = os.getenv("QDRANT_HOST", "localhost")
-QDRANT_PORT = int(os.getenv("QDRANT_PORT", "6333"))
+# 2. System settings (loaded from env > rag_config.json > defaults; reloadable via reload_config())
 COLLECTION_NAME = "kilo-projects-info"
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-EMBED_MODEL = os.getenv("EMBED_MODEL", "bge-m3")
 CONVERT_BATCH_PAGES = 40  # Pages per conversion batch (limits memory usage; resumable after interruption)
 EMBED_BATCH = 32  # Texts per Ollama /api/embed call
 UPSERT_BATCH = 100  # Points per Qdrant upsert call (32MB single-request payload limit)
-VL_MODEL = os.getenv("VL_MODEL", "qwen3.8:27b-mlx")  # Ollama vision-language model describing images found in PDFs
-# Structured caption prompt: extracts chart/diagram type, axes, labels and readable numbers so
-# figures become findable via text. English prompt → English descriptions (matches the mostly-English corpus).
 VL_PROMPT = (
     "Describe this image from an engineering/tender document for retrieval purposes, in one compact paragraph: "
     "(1) what kind of visual it is (drawing, chart, graph, table, diagram, flowchart, photo, map...); "
@@ -69,24 +62,92 @@ VL_PROMPT = (
 VL_TIMEOUT = 300  # Seconds per VL request; a 27B model can take tens of seconds per image
 
 # 2b. Page-image visual retrieval (EmbeddingGemma 2 multimodal, "EG2", 768d MRL)
-# Ollama /api/embed accepts images only in object input form: each entry carries its own
-# {"image": <b64>} (T0 preflight: a top-level "images" field is silently ignored by the embed
-# endpoints — vectors come back text-only — and an empty-string input is rejected).
 PAGES_DIR = str(BASE_DIR / "pages")  # Rendered page PNGs: pages/{project_id}/{stem}/page-{nnnn}.png
 PAGE_COLLECTION_NAME = "kilo-projects-pages"
-PAGE_EMBED_MODEL = os.getenv("PAGE_EMBED_MODEL", "embeddinggemma-2")
 PAGE_EMBED_BATCH = 4  # Images per Ollama /api/embed call (each page PNG is a multi-hundred-KB base64 JSON entry)
 PAGE_EMBED_TIMEOUT = 300  # Seconds per page-embed call (vision encoding of a batch is slower than text)
 PAGE_RENDER_SCALE = 2.0  # pypdfium2 render scale (matches Docling images_scale; keeps small text readable for the vision encoder)
 PAGE_QUERY_INSTRUCTION = "task: given a web page query, retrieve the relevant page\nquery: "  # EG2 query-side task prefix
 PAGE_RESULTS = 6  # Page matches returned per search (fused order; scored by raw page cosine)
-ENABLE_VISUAL = os.getenv("ENABLE_VISUAL", "1") != "0"  # default on; search degrades to text-only when off
 
 # Sidecar/hidden-file suffixes produced by this pipeline (importers: api/app.py listings/uploads/deletes).
 # ".flatten-tmp" is produced by flatten_md_tables.flatten_file's atomic write.
 SIDECAR_SUFFIXES = (".progress", ".prev", ".flatten-tmp")
 
-qdrant = QdrantClient(host=QDRANT_HOST, port=QDRANT_PORT)
+
+def _resolve_qdrant_path(raw_path: str) -> str:
+    p = Path(raw_path)
+    return str(p if p.is_absolute() else (BASE_DIR / p))
+
+
+def make_qdrant_client(mode: str, qdrant_path: str, host: str, port: int) -> QdrantClient:
+    if mode == "local":
+        resolved = _resolve_qdrant_path(qdrant_path)
+        os.makedirs(resolved, exist_ok=True)
+        return QdrantClient(path=resolved)
+    return QdrantClient(host=host, port=port)
+
+
+class _LazyQdrant:
+    """Delays opening QdrantClient until first attribute access so module imports and unit
+    tests that monkeypatch rag_core.qdrant never touch qdrant_local/ lock files."""
+
+    def __init__(self):
+        self._client = None
+
+    def reset(self):
+        self._client = None
+
+    def _get(self):
+        if self._client is None:
+            self._client = make_qdrant_client(QDRANT_MODE, QDRANT_PATH, QDRANT_HOST, QDRANT_PORT)
+        return self._client
+
+    def __getattr__(self, name):
+        return getattr(self._get(), name)
+
+
+qdrant = _LazyQdrant()
+
+API_PORT = 8100
+QDRANT_MODE = "local"
+QDRANT_PATH = str(BASE_DIR / "qdrant_local")
+QDRANT_HOST = "localhost"
+QDRANT_PORT = 6333
+OLLAMA_HOST = "http://localhost:11434"
+EMBED_MODEL = "bge-m3"
+PAGE_EMBED_MODEL = "embeddinggemma-2"
+VL_MODEL = "qwen3.8:27b-mlx"
+ENABLE_VISUAL = True
+DOCLING_PIPELINE = "standard"
+APP_BUNDLE_PATH = "/Applications/RAGStudio.app"
+
+
+def reload_config() -> dict:
+    """Reload settings from env > rag_config.json > defaults and reset lazy Qdrant if needed."""
+    global API_PORT, QDRANT_MODE, QDRANT_PATH, QDRANT_HOST, QDRANT_PORT
+    global OLLAMA_HOST, EMBED_MODEL, PAGE_EMBED_MODEL, VL_MODEL, ENABLE_VISUAL
+    global DOCLING_PIPELINE, APP_BUNDLE_PATH
+
+    cfg = rag_config.load_config(BASE_DIR)
+    API_PORT = cfg["api_port"]
+    QDRANT_MODE = cfg["qdrant_mode"]
+    QDRANT_PATH = _resolve_qdrant_path(cfg["qdrant_path"])
+    QDRANT_HOST = cfg["qdrant_host"]
+    QDRANT_PORT = cfg["qdrant_port"]
+    OLLAMA_HOST = cfg["ollama_host"]
+    EMBED_MODEL = cfg["embed_model"]
+    PAGE_EMBED_MODEL = cfg["page_embed_model"]
+    VL_MODEL = cfg["vl_model"]
+    ENABLE_VISUAL = cfg["enable_visual"]
+    DOCLING_PIPELINE = cfg["docling_pipeline"]
+    APP_BUNDLE_PATH = cfg["app_bundle_path"]
+    if isinstance(qdrant, _LazyQdrant):
+        qdrant.reset()
+    return cfg
+
+
+reload_config()
 
 # 3. Docling PDF converter (lazy singleton: importing docling is slow, and search/inggest must not pay for it)
 _converter = None
@@ -232,11 +293,12 @@ def ensure_collection():
                 distance=Distance.COSINE
             )
         )
-    for field in ("project_id", "parent_ref_ids", "mentioned_refs"):
-        try:
-            qdrant.create_payload_index(COLLECTION_NAME, field_name=field, field_schema="keyword")
-        except Exception:
-            pass
+    if QDRANT_MODE != "local":
+        for field in ("project_id", "parent_ref_ids", "mentioned_refs"):
+            try:
+                qdrant.create_payload_index(COLLECTION_NAME, field_name=field, field_schema="keyword")
+            except Exception:
+                pass
 
 
 def embed_eg2_texts(texts):
@@ -270,11 +332,37 @@ def ensure_page_collection():
                 distance=Distance.COSINE
             )
         )
-    for field in ("project_id", "source"):
-        try:
-            qdrant.create_payload_index(PAGE_COLLECTION_NAME, field_name=field, field_schema="keyword")
-        except Exception:
-            pass
+    if QDRANT_MODE != "local":
+        for field in ("project_id", "source"):
+            try:
+                qdrant.create_payload_index(PAGE_COLLECTION_NAME, field_name=field, field_schema="keyword")
+            except Exception:
+                pass
+
+
+def collection_counts() -> dict:
+    """Return text/page point counts and approved ingestible document count."""
+    approved_docs_count = sum(
+        1 for _, fn, _ in scan_doc_sources(DOCS_DIR)
+        if not fn.startswith(".") and not fn.endswith(SIDECAR_SUFFIXES) and fn.lower().endswith((".md", ".txt"))
+    )
+    text_points_count = 0
+    page_points_count = 0
+    try:
+        if qdrant.collection_exists(COLLECTION_NAME):
+            text_points_count = qdrant.count(COLLECTION_NAME, exact=True).count
+    except Exception:
+        text_points_count = None
+    try:
+        if qdrant.collection_exists(PAGE_COLLECTION_NAME):
+            page_points_count = qdrant.count(PAGE_COLLECTION_NAME, exact=True).count
+    except Exception:
+        page_points_count = None
+    return {
+        "text_points_count": text_points_count,
+        "page_points_count": page_points_count,
+        "approved_docs_count": approved_docs_count,
+    }
 
 
 def delete_points(project_id=None, source=None):
