@@ -4,7 +4,7 @@
 
 | Component | Description |
 | --- | --- |
-| Qdrant (`docker-compose.yml`) | Vector database; HTTP/Dashboard port `6333`, gRPC port `6334`, data stored in `qdrant_storage/` |
+| Qdrant Local (`qdrant_local/`) | Embedded local vector database (no Docker required) used by default; can optionally point to a remote `QDRANT_URL` |
 | Ollama + `bge-m3` | Text embedding model (1024 dims) for the chunk index; served at `localhost:11434` |
 | Ollama + `embeddinggemma-2` | Multimodal page-image embedding model (768 dims) for visual retrieval; served at `localhost:11434` |
 | `rag_core.py` | Shared core logic (paths, conversion, chunking, ingestion, search) used by the CLI scripts, the MCP server and the web API |
@@ -16,8 +16,9 @@
 | `index_pages.py` | Page-image indexing script: renders approved PDFs' pages to PNGs and embeds them with `embeddinggemma-2` for visual retrieval — thin CLI wrapper over `rag_core` |
 | `rag_mcp_server.py` | FastMCP stdio server exposing `search_shared_knowledge(query, project_id, target_parents=3, ref=None, include_pages=False)` |
 | `ref_ids.py` | Pure-function reference-ID model used at ingest and query time: clause-header promotion, breadcrumb/mention ID extraction, query ref normalization (`PS 1.2.3`, `Section 12`, `Schedule 2`, `AB1-C2` → canonical IDs) |
-| `api/` | Optional local FastAPI service (port `8100`) wrapping the whole workflow for the web UI: projects, upload, convert/ingest jobs, review editing, approval, search |
-| `web/` | Optional Next.js web UI (App Router, TypeScript, Tailwind) driving the workflow through `api/` |
+| `rag_config.py` | Persistent configuration loader (`rag_config.json`, `env > rag_config.json > defaults`) for workspace path, models, and Qdrant mode |
+| `api/` | Local FastAPI service (`127.0.0.1:8100`) managed by `RAGStudio.app`: projects, upload, convert/ingest/rebuild jobs, review editing, approval, search, settings, and Ollama model pull |
+| `macos/` | Native macOS SwiftUI app (`RAGStudio.app`) driving the full workflow through `api/`, with menu bar status and background auto-wake for MCP |
 
 ## Data Flow (Ingest)
 
@@ -90,8 +91,9 @@ flowchart TD
 - `my_shared_docs/` — Approved document source (root = `global`, first-level subfolders = `project_id`)
 - `pages/` — Rendered page PNGs for visual retrieval (`{project_id}/{stem}/page-{nnnn}.png`; bind-mounted into the api container)
 - `converted_md/` — Legacy conversion cache from the old single-script workflow (safe to delete; keep `02-Particular-Specification-points-list.md` if still needed)
-- `qdrant_storage/` — Qdrant data directory (Docker bind mount)
-- `rag_core.py` — Shared workflow core (used by CLI, MCP server and web API)
+- `qdrant_local/` — Embedded Qdrant Local data directory
+- `rag_config.py` / `rag_config.json` — Persistent runtime configuration
+- `rag_core.py` — Shared workflow core (used by CLI, MCP server, and FastAPI backend)
 - `ref_ids.py` — Reference-ID model for section-ID search (promotion, ID extraction, query normalization)
 - `convert_pdfs.py` — PDF→Markdown conversion script (review gate)
 - `convert_sheets.py` — Excel/CSV→Markdown conversion script (review gate)
@@ -99,6 +101,6 @@ flowchart TD
 - `flatten_md_tables.py` — Table flattening script (auto-run after fresh conversions; `python flatten_md_tables.py md_review/` migrates existing files in place)
 - `ingest_docs.py` — Ingestion script (documents → chunks → vectors → Qdrant)
 - `index_pages.py` — Page-image indexing script (approved PDFs → PNGs → EG2 vectors → Qdrant page collection)
-- `rag_mcp_server.py` — MCP Server (provides the retrieval tool)
-- `api/` — FastAPI app (`api/app.py`) + job manager (`api/jobs.py`) for the web UI
-- `web/` — Next.js web UI (see [Web UI](WEB_UI.md))
+- `rag_mcp_server.py` — MCP Server (proxies `search_shared_knowledge` to `127.0.0.1:8100/api/search` with silent `RAGStudio.app` auto-wake, or `RAG_MCP_DIRECT=1` fallback)
+- `api/` — FastAPI app (`api/app.py`) + job manager (`api/jobs.py`)
+- `macos/` — Native macOS SwiftUI app (`RAGStudio.app`, SwiftPM package)

@@ -20,8 +20,7 @@ human-approval gate as text ingestion; the source PDF must still be in `pdf_inbo
 python index_pages.py            # all approved PDFs   (--rebuild recreates the collection)
 ```
 
-or via the API/web UI: job type `index_pages` (file / project / all scopes) — the project page
-shows an **Index pages** button once an approved PDF exists.
+or via the API / `RAGStudio.app`: job type `index_pages` (file / project / all scopes) or `rebuild_pages` from the Jobs view.
 
 - PNGs live in `pages/{project_id}/{stem}/page-{nnnn}.png` (render scale 2.0, pypdfium2).
 - Page points go to the separate Qdrant collection `kilo-projects-pages` with deterministic
@@ -41,7 +40,7 @@ the MCP flag defaults to **off** to keep that contract stable):
   reorders the vector-ranked fill.
 - EG2/Ollama down or no pages indexed → text-only results plus a note (never an error).
 
-The web UI shows page matches as a **Page matches** section with clickable thumbnails
+`RAGStudio.app` shows page matches in the Search view with clickable page thumbnails
 (served path-safe from `GET /api/projects/{pid}/pages/{stem}/{page-0001.png}`).
 
 ## Eval (ground truth required)
