@@ -199,8 +199,9 @@ struct ContentView: View {
             VStack { Text("Jobs View (Task 7)").foregroundStyle(.secondary) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .project(let pid):
-            VStack { Text("Project: \(pid) (Task 6)").foregroundStyle(.secondary) }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProjectDetailView(projectId: pid) {
+                Task { await loadProjects() }
+            }
         case nil:
             Text("Select an item from the sidebar")
                 .foregroundStyle(.secondary)
