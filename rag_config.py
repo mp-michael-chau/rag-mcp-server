@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 DEFAULT_BASE_DIR = Path(__file__).resolve().parent
 
@@ -79,6 +80,10 @@ def validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
         "app_bundle_path",
     ):
         out[str_key] = str(out[str_key]).strip()
+    out["ollama_host"] = out["ollama_host"].rstrip("/")
+    parsed = urlparse(out["ollama_host"])
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"ollama_host must be an http(s) URL, got {out['ollama_host']!r}")
     return out
 
 

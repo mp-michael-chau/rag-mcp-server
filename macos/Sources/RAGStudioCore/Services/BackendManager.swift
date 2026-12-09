@@ -14,6 +14,12 @@ public struct BackendCommand: Equatable, Sendable {
     public let arguments: [String]
 }
 
+public enum TerminalJobOutcome: Equatable, Sendable {
+    case active
+    case done
+    case failed(String)
+}
+
 @Observable
 @MainActor
 public final class BackendManager {
@@ -42,6 +48,7 @@ public final class BackendManager {
 
     private var process: Process?
     private var ownedChildProcess = false
+    private var attachedBackendPid: Int?
     private var sseTask: Task<Void, Never>?
     private var healthTask: Task<Void, Never>?
     private var previouslyActiveJobIds: Set<String> = []
@@ -73,6 +80,20 @@ public final class BackendManager {
         let py = URL(fileURLWithPath: path).appendingPathComponent(".venv/bin/python").path
         let api = URL(fileURLWithPath: path).appendingPathComponent("api/app.py").path
         return fm.isExecutableFile(atPath: py) && fm.fileExists(atPath: api)
+    }
+
+    nonisolated public static func shouldLoadDocuments(state: BackendState) -> Bool {
+        state == .running
+    }
+
+    nonisolated public static func resolveTerminalJob(_ job: JobItem) -> TerminalJobOutcome {
+        if job.status == "done" {
+            return .done
+        }
+        if job.status == "error" {
+            return .failed(job.error ?? "Job failed")
+        }
+        return .active
     }
 
     nonisolated public static func autoDetectWorkspace() -> String? {
@@ -132,6 +153,7 @@ public final class BackendManager {
             if expected == actual {
                 health = existing
                 ownedChildProcess = false
+                attachedBackendPid = existing.backendPid
                 state = .running
                 appendLog("[RAGStudio] Attached to running backend (PID \(existing.backendPid))")
                 startStreams()
@@ -141,6 +163,7 @@ public final class BackendManager {
                 return
             }
         }
+        attachedBackendPid = nil
 
         let cmd = Self.resolveCommand(workspacePath: workspacePath, port: apiPort)
         let proc = Process()
@@ -186,8 +209,11 @@ public final class BackendManager {
             return
         }
 
-        // Wait up to 15s for /api/health
+        // Wait up to 15s for /api/health, failing fast if child exits early
         for _ in 0..<60 {
+            if !proc.isRunning {
+                return
+            }
             if let h = try? await api.health() {
                 health = h
                 state = .running
@@ -196,6 +222,7 @@ public final class BackendManager {
             }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
+        stop()
         state = .error("Backend did not respond on port \(apiPort) within 15s")
     }
 
@@ -222,7 +249,22 @@ public final class BackendManager {
     }
 
     public func restart() async {
+        let externalPid = !ownedChildProcess ? attachedBackendPid : nil
         stop()
+        if let pid = externalPid, pid > 0 {
+            kill(pid_t(pid), SIGTERM)
+            for _ in 0..<20 {
+                if (try? await api.health()) == nil {
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+            if (try? await api.health()) != nil {
+                state = .error("Attached backend (PID \(pid)) did not stop. Stop it before restarting to avoid a qdrant_local lock conflict.")
+                return
+            }
+            attachedBackendPid = nil
+        }
         try? await Task.sleep(nanoseconds: 250_000_000)
         await start()
     }

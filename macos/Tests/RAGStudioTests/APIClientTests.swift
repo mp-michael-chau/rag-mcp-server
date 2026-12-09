@@ -99,4 +99,29 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(cmd.executable, "/tmp/rag/.venv/bin/python")
         XCTAssertEqual(cmd.arguments, ["-m", "uvicorn", "api.app:app", "--host", "127.0.0.1", "--port", "8100"])
     }
+
+    func testShouldLoadDocumentsOnlyWhenRunning() {
+        XCTAssertFalse(BackendManager.shouldLoadDocuments(state: .stopped))
+        XCTAssertFalse(BackendManager.shouldLoadDocuments(state: .starting))
+        XCTAssertFalse(BackendManager.shouldLoadDocuments(state: .error("boom")))
+        XCTAssertTrue(BackendManager.shouldLoadDocuments(state: .running))
+    }
+
+    func testResolveTerminalJobStatusDistinguishesDoneAndError() {
+        let doneJob = JobItem(
+            id: "j1", type: "flatten", target: "t", projectId: "p1", name: "a.md",
+            status: "done", progress: "", log: [], error: nil, createdAt: 1, startedAt: 1, finishedAt: 2
+        )
+        let errJob = JobItem(
+            id: "j2", type: "flatten", target: "t", projectId: "p1", name: "a.md",
+            status: "error", progress: "", log: [], error: "Parse failed", createdAt: 1, startedAt: 1, finishedAt: 2
+        )
+        let runningJob = JobItem(
+            id: "j3", type: "flatten", target: "t", projectId: "p1", name: "a.md",
+            status: "running", progress: "", log: [], error: nil, createdAt: 1, startedAt: 1, finishedAt: nil
+        )
+        XCTAssertEqual(BackendManager.resolveTerminalJob(doneJob), .done)
+        XCTAssertEqual(BackendManager.resolveTerminalJob(errJob), .failed("Parse failed"))
+        XCTAssertEqual(BackendManager.resolveTerminalJob(runningJob), .active)
+    }
 }

@@ -62,7 +62,7 @@ struct ProjectDetailView: View {
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers: providers)
         }
-        .task(id: projectId) {
+        .task(id: "\(projectId):\(backend.state == .running)") {
             await loadDocuments()
         }
         .onChange(of: backend.lastTerminalJobId) { _, _ in
@@ -174,7 +174,10 @@ struct ProjectDetailView: View {
         default: approvedDocs
         }
 
-        if isLoading && items.isEmpty {
+        if !BackendManager.shouldLoadDocuments(state: backend.state) {
+            ProgressView("Waiting for local backend…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if isLoading && items.isEmpty {
             ProgressView("Loading documents…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if items.isEmpty {
@@ -291,6 +294,7 @@ struct ProjectDetailView: View {
     }
 
     private func loadDocuments() async {
+        guard BackendManager.shouldLoadDocuments(state: backend.state) else { return }
         isLoading = true
         defer { isLoading = false }
         do {

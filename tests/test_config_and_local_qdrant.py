@@ -51,3 +51,51 @@ def test_qdrant_local_mode_roundtrip(tmp_path, monkeypatch):
 
     out = rag_core.search_full("1.2.3", project_id="proj1", include_pages=False)
     assert out["hits"] and "1.2.3" in out["hits"][0]["matched_refs"]
+
+
+def test_delete_points_noop_when_collection_missing(tmp_path, monkeypatch):
+    local_db = tmp_path / "qdrant_fresh"
+    monkeypatch.setattr(rag_core, "QDRANT_MODE", "local")
+    monkeypatch.setattr(rag_core, "QDRANT_PATH", str(local_db))
+    monkeypatch.setattr(rag_core, "qdrant", rag_core.make_qdrant_client("local", str(local_db), "localhost", 6333))
+
+    rag_core.delete_points(project_id="p1")
+    rag_core.delete_points(project_id="p1", source="a.md")
+
+
+def test_reload_config_preserves_qdrant_when_connection_unchanged(tmp_path, monkeypatch):
+    monkeypatch.setattr(rag_core, "BASE_DIR", tmp_path)
+    lazy = rag_core._LazyQdrant()
+    closed = []
+
+    class FakeClient:
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(rag_core, "qdrant", lazy)
+    monkeypatch.setattr(rag_core, "make_qdrant_client", lambda *a: FakeClient())
+    rag_core.reload_config()
+    first = lazy._get()
+    # Changing embed_model only should not reset qdrant client
+    rag_config.save_config({"embed_model": "other-model"}, tmp_path)
+    rag_core.reload_config()
+    assert lazy._get() is first
+    assert closed == []
+
+    # Changing qdrant_path should close old client and reset
+    rag_config.save_config({"qdrant_path": "qdrant_local_2"}, tmp_path)
+    rag_core.reload_config()
+    assert closed == [True]
+    assert lazy._get() is not first
+
+
+def test_validate_config_ollama_host_scheme_and_trailing_slash():
+    import pytest
+
+    cfg = rag_config.validate_config({"ollama_host": "http://localhost:11434/"})
+    assert cfg["ollama_host"] == "http://localhost:11434"
+
+    with pytest.raises(ValueError):
+        rag_config.validate_config({"ollama_host": "localhost:11434"})
+    with pytest.raises(ValueError):
+        rag_config.validate_config({"ollama_host": ""})

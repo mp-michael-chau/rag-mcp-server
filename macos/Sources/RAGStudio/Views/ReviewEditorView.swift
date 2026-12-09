@@ -63,15 +63,17 @@ struct ReviewEditorView: View {
             }
         }
         .frame(minWidth: 920, minHeight: 620)
+        .interactiveDismissDisabled(isDirty)
         .task {
-            await loadContent()
+            await loadContent(showSpinner: true)
         }
         .onChange(of: backend.lastTerminalJobId) { _, jobId in
             guard let jobId, jobId == awaitingFlattenJobId else { return }
-            awaitingFlattenJobId = nil
-            Task {
-                await loadContent()
-                statusMessage = "Tables flattened"
+            handleFlattenJobUpdate(jobId: jobId)
+        }
+        .onChange(of: isLocked) { wasLocked, nowLocked in
+            if wasLocked && !nowLocked && !isDirty && awaitingFlattenJobId == nil {
+                Task { await loadContent(showSpinner: false) }
             }
         }
         .confirmationDialog("Overwrite Approved Document?", isPresented: $showOverwriteConfirm, titleVisibility: .visible) {
@@ -167,9 +169,9 @@ struct ReviewEditorView: View {
         .padding(.vertical, 10)
     }
 
-    private func loadContent() async {
-        isLoading = true
-        defer { isLoading = false }
+    private func loadContent(showSpinner: Bool = false) async {
+        if showSpinner { isLoading = true }
+        defer { if showSpinner { isLoading = false } }
         do {
             let res = try await backend.api.getReview(projectId: projectId, name: fileName)
             content = res.content
@@ -194,8 +196,27 @@ struct ReviewEditorView: View {
             let job = try await backend.api.createJob(type: "flatten", projectId: projectId, name: fileName)
             awaitingFlattenJobId = job.id
             statusMessage = "Flattening tables…"
+            handleFlattenJobUpdate(jobId: job.id)
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func handleFlattenJobUpdate(jobId: String) {
+        guard let job = backend.jobs.first(where: { $0.id == jobId }) else { return }
+        switch BackendManager.resolveTerminalJob(job) {
+        case .active:
+            return
+        case .done:
+            awaitingFlattenJobId = nil
+            Task {
+                await loadContent(showSpinner: false)
+                statusMessage = "Tables flattened"
+            }
+        case .failed(let msg):
+            awaitingFlattenJobId = nil
+            statusMessage = nil
+            errorMessage = msg
         }
     }
 

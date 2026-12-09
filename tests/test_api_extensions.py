@@ -224,3 +224,50 @@ def test_mcp_config_endpoint(isolated_env):
     body = res.json()
     assert "rag_mcp_server.py" in body["server_path"]
     assert "shared-rag" in body["snippet"]
+
+
+def test_health_handles_invalid_ollama_host_gracefully(isolated_env, monkeypatch):
+    client = isolated_env["client"]
+    monkeypatch.setattr(rag_core, "OLLAMA_HOST", "not-a-valid-url")
+    res = client.get("/api/health")
+    assert res.status_code == 200
+    assert res.json()["ollama"].startswith("down:")
+
+
+def test_ollama_pull_throttles_duplicate_progress_events(isolated_env, monkeypatch):
+    client = isolated_env["client"]
+
+    class FakeResp:
+        def __init__(self, lines):
+            self._lines = lines
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def __iter__(self):
+            return iter(self._lines)
+
+    lines = [
+        json.dumps({"status": "downloading", "completed": 50, "total": 100}).encode() + b"\n"
+        for _ in range(20)
+    ] + [json.dumps({"status": "success"}).encode() + b"\n"]
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=10: FakeResp(lines))
+
+    q = api_app.job_manager.subscribe()
+    try:
+        pull_res = client.post("/api/ollama/pull", json={"model": "bge-m3"})
+        assert pull_res.status_code == 201
+        done = _wait_job(client, pull_res.json()["id"])
+        assert done["status"] == "done"
+        events = []
+        while not q.empty():
+            events.append(q.get_nowait())
+        progress_events = [e for e in events if e["id"] == done["id"] and "50%" in e.get("progress", "")]
+        assert len(progress_events) == 1
+        assert events[-1]["status"] == "done"
+    finally:
+        api_app.job_manager.unsubscribe(q)

@@ -142,7 +142,7 @@ def health():
         req = urllib.request.Request(f"{rag_core.OLLAMA_HOST}/api/tags")
         with urllib.request.urlopen(req, timeout=3):
             ollama_status = "ok"
-    except (urllib.error.URLError, OSError) as e:
+    except Exception as e:
         ollama_status = f"down: {e}"
     counts = rag_core.collection_counts()
     text_count = counts.get("text_points_count")
@@ -833,6 +833,7 @@ def ollama_pull(body: OllamaPullRequest):
         )
         with urllib.request.urlopen(req, timeout=1800) as resp:
             last_status = ""
+            last_progress = ""
             for raw_line in resp:
                 line = raw_line.decode("utf-8", errors="replace").strip()
                 if not line:
@@ -845,9 +846,14 @@ def ollama_pull(body: OllamaPullRequest):
                 total = event.get("total")
                 if isinstance(completed, int) and isinstance(total, int) and total > 0:
                     pct = int((completed / total) * 100)
-                    ctx.set_progress(f"{status} {pct}%".strip())
+                    progress_text = f"{status} {pct}%".strip()
+                    if progress_text != last_progress:
+                        ctx.set_progress(progress_text)
+                        last_progress = progress_text
                 elif status and status != last_status:
-                    ctx.set_progress(status)
+                    if status != last_progress:
+                        ctx.set_progress(status)
+                        last_progress = status
                     ctx.log(status)
                     last_status = status
         ctx.log(f"Pulled {model}")

@@ -149,6 +149,17 @@ struct ContentView: View {
             EmptyView()
         }
 
+        if let health = backend.health, !health.isQdrantHealthy {
+            banner(
+                color: .red,
+                icon: "cylinder.split.1x2",
+                text: "Qdrant error: \(health.qdrant)",
+                actionTitle: "Restart Backend"
+            ) {
+                Task { await backend.restart() }
+            }
+        }
+
         if let health = backend.health, !health.isOllamaHealthy {
             banner(
                 color: .orange,

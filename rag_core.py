@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import urllib.error
 import urllib.request
 import uuid
@@ -93,15 +94,26 @@ class _LazyQdrant:
     tests that monkeypatch rag_core.qdrant never touch qdrant_local/ lock files."""
 
     def __init__(self):
+        self._lock = threading.Lock()
         self._client = None
 
     def reset(self):
-        self._client = None
+        with self._lock:
+            old = self._client
+            self._client = None
+        if old is not None:
+            close_fn = getattr(old, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
 
     def _get(self):
-        if self._client is None:
-            self._client = make_qdrant_client(QDRANT_MODE, QDRANT_PATH, QDRANT_HOST, QDRANT_PORT)
-        return self._client
+        with self._lock:
+            if self._client is None:
+                self._client = make_qdrant_client(QDRANT_MODE, QDRANT_PATH, QDRANT_HOST, QDRANT_PORT)
+            return self._client
 
     def __getattr__(self, name):
         return getattr(self._get(), name)
@@ -124,11 +136,12 @@ APP_BUNDLE_PATH = "/Applications/RAGStudio.app"
 
 
 def reload_config() -> dict:
-    """Reload settings from env > rag_config.json > defaults and reset lazy Qdrant if needed."""
+    """Reload settings from env > rag_config.json > defaults and reset lazy Qdrant only when connection settings change."""
     global API_PORT, QDRANT_MODE, QDRANT_PATH, QDRANT_HOST, QDRANT_PORT
     global OLLAMA_HOST, EMBED_MODEL, PAGE_EMBED_MODEL, VL_MODEL, ENABLE_VISUAL
     global DOCLING_PIPELINE, APP_BUNDLE_PATH
 
+    prev_qdrant = (QDRANT_MODE, QDRANT_PATH, QDRANT_HOST, QDRANT_PORT)
     cfg = rag_config.load_config(BASE_DIR)
     API_PORT = cfg["api_port"]
     QDRANT_MODE = cfg["qdrant_mode"]
@@ -142,7 +155,8 @@ def reload_config() -> dict:
     ENABLE_VISUAL = cfg["enable_visual"]
     DOCLING_PIPELINE = cfg["docling_pipeline"]
     APP_BUNDLE_PATH = cfg["app_bundle_path"]
-    if isinstance(qdrant, _LazyQdrant):
+    new_qdrant = (QDRANT_MODE, QDRANT_PATH, QDRANT_HOST, QDRANT_PORT)
+    if isinstance(qdrant, _LazyQdrant) and new_qdrant != prev_qdrant:
         qdrant.reset()
     return cfg
 
@@ -367,6 +381,8 @@ def collection_counts() -> dict:
 
 def delete_points(project_id=None, source=None):
     """Delete Qdrant points by payload filter (project_id and/or source filename)."""
+    if not qdrant.collection_exists(COLLECTION_NAME):
+        return
     must = []
     if project_id is not None:
         must.append(FieldCondition(key="project_id", match=MatchValue(value=project_id)))
