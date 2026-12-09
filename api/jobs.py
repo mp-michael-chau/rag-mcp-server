@@ -141,16 +141,21 @@ class JobManager:
         with self._lock:
             return [j for j in self._jobs.values() if j.type == job_type and j.status in ("queued", "running")]
 
+    def has_active_jobs(self) -> bool:
+        with self._lock:
+            return any(j.status in ("queued", "running") for j in self._jobs.values())
+
     def blocks_review_edit(self, project_id, review_name):
-        """True if a queued or running convert job targets this review file.
-        A project-wide convert job (name=None) blocks every review file of that project;
+        """True if a queued or running convert or flatten job targets this review file.
+        A project-wide convert/flatten job (name=None) blocks every review file of that project;
         a library-wide convert job (project_id=None) blocks every review file."""
         stem = os.path.splitext(review_name)[0]
-        for job in self._active_jobs("convert"):
-            if job.project_id is not None and job.project_id != project_id:
-                continue
-            if job.name is None or os.path.splitext(job.name)[0] == stem:
-                return True
+        for job_type in ("convert", "flatten"):
+            for job in self._active_jobs(job_type):
+                if job.project_id is not None and job.project_id != project_id:
+                    continue
+                if job.name is None or os.path.splitext(job.name)[0] == stem:
+                    return True
         return False
 
     def blocks_document_delete(self, project_id, name):

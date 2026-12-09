@@ -7,10 +7,16 @@ __pycache__/
 # RAG data & caches
 converted_md/
 qdrant_storage/
+qdrant_local/
+rag_config.json
 my_shared_docs/
 pdf_inbox/
 md_review/
 pages/
+
+# macOS native app builds
+macos/.build/
+macos/build/
 
 # Web UI
 web/node_modules/
@@ -26,3 +32,6 @@ web/.next/
 # Editors
 .vscode/
 .idea/
+
+# Agent scratch
+.superpowers/
