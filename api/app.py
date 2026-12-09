@@ -26,6 +26,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 
+import flatten_md_tables
+import rag_config
 import rag_core
 from api.jobs import JobManager
 
@@ -102,6 +104,23 @@ def chunk_count(project_id: str, name: str):
         return None
 
 
+def page_chunk_count(project_id: str, pdf_name: str) -> int:
+    try:
+        if not rag_core.qdrant.collection_exists(rag_core.PAGE_COLLECTION_NAME):
+            return 0
+        resp = rag_core.qdrant.count(
+            rag_core.PAGE_COLLECTION_NAME,
+            exact=True,
+            count_filter=Filter(must=[
+                FieldCondition(key="project_id", match=MatchValue(value=project_id)),
+                FieldCondition(key="source", match=MatchValue(value=pdf_name)),
+            ]),
+        )
+        return resp.count
+    except Exception:
+        return 0
+
+
 def list_stage_files(stage: str, project_id: str):
     folder = Path(rag_core.project_dir(STAGE_DIRS[stage], project_id))
     if not folder.is_dir():
@@ -125,7 +144,21 @@ def health():
             ollama_status = "ok"
     except (urllib.error.URLError, OSError) as e:
         ollama_status = f"down: {e}"
-    return {"qdrant": qdrant_status, "ollama": ollama_status}
+    counts = rag_core.collection_counts()
+    text_count = counts.get("text_points_count")
+    approved_count = counts.get("approved_docs_count") or 0
+    needs_initial_rebuild = bool(qdrant_status == "ok" and approved_count > 0 and text_count == 0)
+    return {
+        "qdrant": qdrant_status,
+        "ollama": ollama_status,
+        "qdrant_mode": rag_core.QDRANT_MODE,
+        "backend_pid": os.getpid(),
+        "workspace_dir": str(rag_core.BASE_DIR),
+        "text_points_count": text_count,
+        "page_points_count": counts.get("page_points_count"),
+        "approved_docs_count": approved_count,
+        "needs_initial_rebuild": needs_initial_rebuild,
+    }
 
 
 # --- projects ---
@@ -199,6 +232,12 @@ def project_documents(project_id: str):
                 # mirrors convert_project_pdf/convert_project_sheet's finalized-md skip rule, so the
                 # UI can explain up front why clicking Convert on this file would be a no-op
                 item["already_approved"] = rag_core.finalized_md_path(pid, path.name) is not None
+            if stage in ("review", "docs"):
+                pdf_name = os.path.splitext(path.name)[0] + ".pdf"
+                inbox_pdf = Path(rag_core.project_dir(rag_core.PDF_INBOX_DIR, pid)) / pdf_name
+                has_pdf = inbox_pdf.is_file()
+                item["has_inbox_pdf"] = has_pdf
+                item["inbox_pdf_name"] = pdf_name if has_pdf else None
             if stage == "review":
                 sidecar = path.with_name(path.name + ".progress")
                 if sidecar.exists():
@@ -217,6 +256,7 @@ def project_documents(project_id: str):
                     item["convert_progress"] = {"done_pages": done_pages, "total_pages": total_pages}
             if stage == "docs" and kind in ("md", "txt"):
                 item["chunk_count"] = chunk_count(pid, path.name)
+                item["page_count"] = page_chunk_count(pid, item["inbox_pdf_name"]) if item.get("has_inbox_pdf") else 0
             items.append(item)
     return {"project_id": pid, "documents": items}
 
@@ -340,6 +380,20 @@ def approve(project_id: str, name: str, overwrite: int = Query(0)):
     return {"approved": name}
 
 
+# --- inbox PDF preview ---
+
+
+@app.get("/api/projects/{project_id}/inbox/{name}")
+def get_inbox_pdf(project_id: str, name: str):
+    pid = check_project_id(project_id)
+    if not name.lower().endswith(".pdf"):
+        raise HTTPException(400, f"Only .pdf files can be previewed: {name!r}")
+    path = safe_file_path(rag_core.PDF_INBOX_DIR, pid, name)
+    if not path.is_file():
+        raise HTTPException(404, f"Inbox PDF not found: {name}")
+    return FileResponse(str(path), media_type="application/pdf")
+
+
 # --- page images (visual retrieval thumbnails) ---
 
 
@@ -379,13 +433,26 @@ def _check_job_name(pid: str, name: str, stage: str, extensions: tuple[str, ...]
     return path
 
 
+VALID_JOB_TYPES = ("convert", "ingest", "index_pages", "rebuild_text", "rebuild_pages", "flatten")
+
+
 @app.post("/api/jobs", status_code=201)
 def create_job(body: JobCreate):
-    if body.type not in ("convert", "ingest", "index_pages"):
-        raise HTTPException(400, "type must be 'convert', 'ingest' or 'index_pages'")
+    if body.type not in VALID_JOB_TYPES:
+        raise HTTPException(400, f"type must be one of {VALID_JOB_TYPES}")
     scope_all = body.project_id in (None, "", "all")
     pid = None if scope_all else check_project_id(body.project_id)
 
+    if body.type == "rebuild_text":
+        return _submit_rebuild_text().to_dict()
+    if body.type == "rebuild_pages":
+        return _submit_rebuild_pages().to_dict()
+    if body.type == "flatten":
+        if pid is None:
+            raise HTTPException(400, "project_id is required for flatten jobs")
+        if body.name:
+            _check_job_name(pid, body.name, "review", (".md",))
+        return _submit_flatten(pid, body.name).to_dict()
     if body.type == "convert":
         if pid is not None and body.name:
             _check_job_name(pid, body.name, "inbox", CONVERTIBLE_EXTS)
@@ -542,6 +609,55 @@ def _submit_index_pages(pid, name):
     return job_manager.submit("index_pages", run, target=f"index pages {pid} (project)", project_id=pid)
 
 
+def _submit_rebuild_text():
+    def run(ctx):
+        ctx.log("Rebuilding text index collection")
+        if rag_core.qdrant.collection_exists(rag_core.COLLECTION_NAME):
+            rag_core.qdrant.delete_collection(rag_core.COLLECTION_NAME)
+        rag_core.ensure_collection()
+        rag_core.ingest_all(progress_cb=_ingest_progress_cb(ctx))
+        ctx.log("Text index rebuild finished")
+
+    return job_manager.submit("rebuild_text", run, target="rebuild text index")
+
+
+def _submit_rebuild_pages():
+    def run(ctx):
+        ctx.log("Rebuilding page image index collection")
+        if rag_core.qdrant.collection_exists(rag_core.PAGE_COLLECTION_NAME):
+            rag_core.qdrant.delete_collection(rag_core.PAGE_COLLECTION_NAME)
+        rag_core.ensure_page_collection()
+        rag_core.index_pages_all(progress_cb=_index_pages_progress_cb(ctx))
+        ctx.log("Page index rebuild finished")
+
+    return job_manager.submit("rebuild_pages", run, target="rebuild page index")
+
+
+def _submit_flatten(pid: str, name: str | None):
+    if name:
+        path = safe_file_path(rag_core.MD_REVIEW_DIR, pid, name)
+        if not path.is_file():
+            raise HTTPException(404, f"Review file not found: {name}")
+
+        def run(ctx):
+            ctx.log(f"Flattening tables in {pid}/{name}")
+            changed = flatten_md_tables.flatten_file(str(path))
+            ctx.log(f"Flatten {'updated' if changed else 'unchanged'}: {pid}/{name}")
+
+        return job_manager.submit("flatten", run, target=f"flatten {pid}/{name}", project_id=pid, name=name)
+
+    def run(ctx):
+        folder = Path(rag_core.project_dir(rag_core.MD_REVIEW_DIR, pid))
+        files = [p for p in folder.iterdir() if visible_file(p) and p.name.lower().endswith(".md")] if folder.is_dir() else []
+        ctx.log(f"Flattening {len(files)} review file(s) in {pid}")
+        for i, p in enumerate(files, 1):
+            changed = flatten_md_tables.flatten_file(str(p))
+            ctx.set_progress(f"{i}/{len(files)} files")
+            ctx.log(f"[{i}/{len(files)}] {p.name}: {'updated' if changed else 'unchanged'}")
+
+    return job_manager.submit("flatten", run, target=f"flatten {pid} (all)", project_id=pid)
+
+
 @app.get("/api/jobs")
 def list_jobs(active: int = Query(0)):
     return {"jobs": [j.to_dict() for j in job_manager.list(active_only=bool(active))]}
@@ -621,4 +737,139 @@ def search(body: SearchRequest):
         "notes": result["notes"],
         "referenced_by": result["referenced_by"],
         "pages": result["pages"],  # page-image matches (visual retrieval); [] when disabled/unavailable
+    }
+
+
+# --- settings, ollama & MCP config ---
+
+
+class SettingsUpdate(BaseModel):
+    api_port: int | None = None
+    qdrant_mode: str | None = None
+    qdrant_path: str | None = None
+    qdrant_host: str | None = None
+    qdrant_port: int | None = None
+    ollama_host: str | None = None
+    embed_model: str | None = None
+    page_embed_model: str | None = None
+    vl_model: str | None = None
+    enable_visual: bool | None = None
+    docling_pipeline: str | None = None
+    app_bundle_path: str | None = None
+
+
+@app.get("/api/settings")
+def get_settings():
+    return rag_config.load_config(rag_core.BASE_DIR)
+
+
+@app.put("/api/settings")
+def put_settings(body: SettingsUpdate):
+    if job_manager.has_active_jobs():
+        raise HTTPException(409, "Cannot change settings while a background job is running or queued")
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    previous = rag_config.load_file_config(rag_core.BASE_DIR)
+    try:
+        saved = rag_config.save_config(updates, base_dir=rag_core.BASE_DIR)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    requires_restart = any(
+        saved[k] != previous[k] for k in ("api_port", "qdrant_mode", "qdrant_path", "qdrant_host", "qdrant_port")
+    )
+    rag_core.reload_config()
+    return {"settings": saved, "requires_restart": requires_restart}
+
+
+def _model_installed(configured_name: str, installed_names: set[str]) -> bool:
+    if configured_name in installed_names:
+        return True
+    if ":" not in configured_name and f"{configured_name}:latest" in installed_names:
+        return True
+    return any(name.split(":")[0] == configured_name for name in installed_names) if ":" not in configured_name else False
+
+
+@app.get("/api/ollama/models")
+def ollama_models():
+    models = []
+    reachable = False
+    error = None
+    try:
+        req = urllib.request.Request(f"{rag_core.OLLAMA_HOST}/api/tags")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+            models = payload.get("models") or []
+            reachable = True
+    except Exception as e:
+        error = str(e)
+
+    installed_names = {m.get("name", "") for m in models if m.get("name")}
+    configured = {
+        key: {"name": name, "installed": _model_installed(name, installed_names)}
+        for key, name in (
+            ("embed_model", rag_core.EMBED_MODEL),
+            ("page_embed_model", rag_core.PAGE_EMBED_MODEL),
+            ("vl_model", rag_core.VL_MODEL),
+        )
+    }
+    return {"reachable": reachable, "error": error, "models": models, "configured": configured}
+
+
+class OllamaPullRequest(BaseModel):
+    model: str
+
+
+@app.post("/api/ollama/pull", status_code=201)
+def ollama_pull(body: OllamaPullRequest):
+    model = body.model.strip()
+    if not model:
+        raise HTTPException(400, "model must not be empty")
+
+    def run(ctx):
+        ctx.log(f"Pulling Ollama model {model}...")
+        req = urllib.request.Request(
+            f"{rag_core.OLLAMA_HOST}/api/pull",
+            data=json.dumps({"name": model, "stream": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=1800) as resp:
+            last_status = ""
+            for raw_line in resp:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                event = json.loads(line)
+                if event.get("error"):
+                    raise RuntimeError(event["error"])
+                status = event.get("status", "")
+                completed = event.get("completed")
+                total = event.get("total")
+                if isinstance(completed, int) and isinstance(total, int) and total > 0:
+                    pct = int((completed / total) * 100)
+                    ctx.set_progress(f"{status} {pct}%".strip())
+                elif status and status != last_status:
+                    ctx.set_progress(status)
+                    ctx.log(status)
+                    last_status = status
+        ctx.log(f"Pulled {model}")
+
+    return job_manager.submit("ollama_pull", run, target=f"pull {model}", name=model).to_dict()
+
+
+@app.get("/api/mcp/config")
+def mcp_config():
+    python_path = sys.executable
+    server_path = str(rag_core.BASE_DIR / "rag_mcp_server.py")
+    snippet_obj = {
+        "mcp": {
+            "shared-rag": {
+                "type": "local",
+                "command": [python_path, server_path],
+                "enabled": True,
+            }
+        }
+    }
+    return {
+        "python_path": python_path,
+        "server_path": server_path,
+        "snippet": json.dumps(snippet_obj, indent=2),
     }
