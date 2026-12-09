@@ -26,3 +26,6 @@ web/.next/
 # Editors
 .vscode/
 .idea/
+
+# Agent scratch
+.superpowers/
