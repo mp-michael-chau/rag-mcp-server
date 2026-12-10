@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import ref_ids
+from rag_engine import ref_ids
 
 
 def ids(tokens):

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import rag_core
+from rag_engine import rag_core
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from visual_fakes import FakeQdrant, make_two_page_pdf  # noqa: E402

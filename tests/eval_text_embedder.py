@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import rag_core
+from rag_engine import rag_core
 
 QUERIES_PATH = Path(__file__).resolve().parent / "eval_queries.json"
 CACHE_PATH = Path(__file__).resolve().parent / ".eval_cache" / "eg2_text_vectors.json"

@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import rag_core
+from rag_engine import rag_core
 
 QUERIES_PATH = Path(__file__).resolve().parent / "eval_queries.json"
 PAGE_TEXT_CHARS = 6000  # page text fed to the interleaved variant (fits EG2 8K context)

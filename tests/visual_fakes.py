@@ -3,7 +3,7 @@
 
 from types import SimpleNamespace
 
-import rag_core
+from rag_engine import rag_core
 
 
 class FakeQdrant:

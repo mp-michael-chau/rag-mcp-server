@@ -35,13 +35,10 @@ from qdrant_client.models import (
 )
 from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
 
-import flatten_md_tables
-import rag_config
-import ref_ids
-import sheet_to_md
+from rag_engine import flatten_md_tables, rag_config, ref_ids, sheet_to_md
 
-# 1. Base directories (absolute; code anchored to this file, data dirs configurable via data_dir)
-BASE_DIR = Path(__file__).resolve().parent
+# 1. Base directories (absolute; code anchored to repo root, data dirs configurable via data_dir)
+BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR
 PDF_INBOX_DIR = str(DATA_DIR / "pdf_inbox")  # Drop PDFs to convert here
 MD_REVIEW_DIR = str(DATA_DIR / "md_review")  # Docling output awaiting user review; moving the finished .md into my_shared_docs IS the approval

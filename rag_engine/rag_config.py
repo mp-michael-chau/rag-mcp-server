@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-DEFAULT_BASE_DIR = Path(__file__).resolve().parent
+DEFAULT_BASE_DIR = Path(__file__).resolve().parent.parent
 
 DEFAULTS: dict[str, Any] = {
     "api_port": 8100,

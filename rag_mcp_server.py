@@ -8,7 +8,7 @@ import urllib.request
 
 from fastmcp import FastMCP
 
-import rag_config
+from rag_engine import rag_config
 
 mcp = FastMCP("Shared-RAG-Server")
 
@@ -153,7 +153,7 @@ def search_shared_knowledge(
     """
     try:
         if os.getenv("RAG_MCP_DIRECT") == "1":
-            import rag_core
+            from rag_engine import rag_core
 
             result = rag_core.search_full(
                 query,

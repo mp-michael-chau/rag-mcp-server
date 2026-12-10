@@ -119,7 +119,7 @@ def test_auto_wake_missing_bundle_returns_friendly_error(monkeypatch, tmp_path):
 
 def test_direct_mode_escape_hatch(monkeypatch):
     monkeypatch.setenv("RAG_MCP_DIRECT", "1")
-    import rag_core
+    from rag_engine import rag_core
     monkeypatch.setattr(
         rag_core,
         "search_full",

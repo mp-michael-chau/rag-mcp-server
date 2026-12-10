@@ -26,9 +26,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 
-import flatten_md_tables
-import rag_config
-import rag_core
+from rag_engine import flatten_md_tables, rag_config, rag_core
 from api.jobs import JobManager
 
 STAGE_DIRS = {"inbox": rag_core.PDF_INBOX_DIR, "review": rag_core.MD_REVIEW_DIR, "docs": rag_core.DOCS_DIR}

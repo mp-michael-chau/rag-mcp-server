@@ -4,8 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import rag_config
-import rag_core
+from rag_engine import rag_config, rag_core
 
 
 def test_config_precedence_env_over_file_over_defaults(tmp_path, monkeypatch):
