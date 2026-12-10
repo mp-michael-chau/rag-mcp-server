@@ -37,6 +37,7 @@ def isolated_env(tmp_path, monkeypatch):
         d.mkdir()
 
     monkeypatch.setattr(rag_core, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(rag_core, "DATA_DIR", tmp_path)
     monkeypatch.setattr(rag_core, "PDF_INBOX_DIR", str(inbox))
     monkeypatch.setattr(rag_core, "MD_REVIEW_DIR", str(review))
     monkeypatch.setattr(rag_core, "DOCS_DIR", str(docs))

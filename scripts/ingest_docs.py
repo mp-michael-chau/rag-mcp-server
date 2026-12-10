@@ -4,6 +4,10 @@ All logic lives in rag_core.py (anchored to the repo directory, so this works fr
 
 import argparse
 import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import rag_core
 

@@ -7,6 +7,10 @@ A PDF is page-indexed only after its conversion md has been approved into my_sha
 
 import argparse
 import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import rag_core
 

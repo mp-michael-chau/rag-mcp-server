@@ -24,6 +24,7 @@ DEFAULTS: dict[str, Any] = {
     "enable_visual": True,
     "docling_pipeline": "standard",
     "app_bundle_path": "/Applications/RAGStudio.app",
+    "data_dir": "",
 }
 
 ENV_MAP: dict[str, tuple[str, type]] = {
@@ -39,6 +40,7 @@ ENV_MAP: dict[str, tuple[str, type]] = {
     "enable_visual": ("ENABLE_VISUAL", bool),
     "docling_pipeline": ("DOCLING_PIPELINE", str),
     "app_bundle_path": ("APP_BUNDLE_PATH", str),
+    "data_dir": ("RAG_DATA_DIR", str),
 }
 
 
@@ -78,6 +80,7 @@ def validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
         "vl_model",
         "docling_pipeline",
         "app_bundle_path",
+        "data_dir",
     ):
         out[str_key] = str(out[str_key]).strip()
     out["ollama_host"] = out["ollama_host"].rstrip("/")

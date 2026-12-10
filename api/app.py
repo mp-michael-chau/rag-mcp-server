@@ -150,7 +150,7 @@ def health():
         "ollama": ollama_status,
         "qdrant_mode": rag_core.QDRANT_MODE,
         "backend_pid": os.getpid(),
-        "workspace_dir": str(rag_core.BASE_DIR),
+        "workspace_dir": str(rag_core.DATA_DIR),
         "text_points_count": text_count,
         "page_points_count": counts.get("page_points_count"),
         "approved_docs_count": approved_count,
@@ -753,6 +753,7 @@ class SettingsUpdate(BaseModel):
     enable_visual: bool | None = None
     docling_pipeline: str | None = None
     app_bundle_path: str | None = None
+    data_dir: str | None = None
 
 
 @app.get("/api/settings")
@@ -771,7 +772,7 @@ def put_settings(body: SettingsUpdate):
     except ValueError as e:
         raise HTTPException(400, str(e))
     requires_restart = any(
-        saved[k] != previous[k] for k in ("api_port", "qdrant_mode", "qdrant_path", "qdrant_host", "qdrant_port")
+        saved[k] != previous[k] for k in ("api_port", "qdrant_mode", "qdrant_path", "qdrant_host", "qdrant_port", "data_dir")
     )
     rag_core.reload_config()
     return {"settings": saved, "requires_restart": requires_restart}

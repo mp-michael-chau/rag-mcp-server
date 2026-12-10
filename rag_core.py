@@ -40,11 +40,12 @@ import rag_config
 import ref_ids
 import sheet_to_md
 
-# 1. Base directories (absolute; anchored to this file)
+# 1. Base directories (absolute; code anchored to this file, data dirs configurable via data_dir)
 BASE_DIR = Path(__file__).resolve().parent
-PDF_INBOX_DIR = str(BASE_DIR / "pdf_inbox")  # Drop PDFs to convert here
-MD_REVIEW_DIR = str(BASE_DIR / "md_review")  # Docling output awaiting user review; moving the finished .md into my_shared_docs IS the approval
-DOCS_DIR = str(BASE_DIR / "my_shared_docs")  # Read-only check: if the finalized md already lives here, skip reconversion
+DATA_DIR = BASE_DIR
+PDF_INBOX_DIR = str(DATA_DIR / "pdf_inbox")  # Drop PDFs to convert here
+MD_REVIEW_DIR = str(DATA_DIR / "md_review")  # Docling output awaiting user review; moving the finished .md into my_shared_docs IS the approval
+DOCS_DIR = str(DATA_DIR / "my_shared_docs")  # Read-only check: if the finalized md already lives here, skip reconversion
 
 # 2. System settings (loaded from env > rag_config.json > defaults; reloadable via reload_config())
 COLLECTION_NAME = "kilo-projects-info"
@@ -77,8 +78,8 @@ SIDECAR_SUFFIXES = (".progress", ".prev", ".flatten-tmp")
 
 
 def _resolve_qdrant_path(raw_path: str) -> str:
-    p = Path(raw_path)
-    return str(p if p.is_absolute() else (BASE_DIR / p))
+    p = Path(raw_path).expanduser()
+    return str(p if p.is_absolute() else (DATA_DIR / p))
 
 
 def make_qdrant_client(mode: str, qdrant_path: str, host: str, port: int) -> QdrantClient:
@@ -140,9 +141,16 @@ def reload_config() -> dict:
     global API_PORT, QDRANT_MODE, QDRANT_PATH, QDRANT_HOST, QDRANT_PORT
     global OLLAMA_HOST, EMBED_MODEL, PAGE_EMBED_MODEL, VL_MODEL, ENABLE_VISUAL
     global DOCLING_PIPELINE, APP_BUNDLE_PATH
+    global DATA_DIR, PDF_INBOX_DIR, MD_REVIEW_DIR, DOCS_DIR, PAGES_DIR
 
     prev_qdrant = (QDRANT_MODE, QDRANT_PATH, QDRANT_HOST, QDRANT_PORT)
     cfg = rag_config.load_config(BASE_DIR)
+    raw_data_dir = str(cfg.get("data_dir") or "").strip()
+    DATA_DIR = Path(raw_data_dir).expanduser().resolve() if raw_data_dir else BASE_DIR
+    PDF_INBOX_DIR = str(DATA_DIR / "pdf_inbox")
+    MD_REVIEW_DIR = str(DATA_DIR / "md_review")
+    DOCS_DIR = str(DATA_DIR / "my_shared_docs")
+    PAGES_DIR = str(DATA_DIR / "pages")
     API_PORT = cfg["api_port"]
     QDRANT_MODE = cfg["qdrant_mode"]
     QDRANT_PATH = _resolve_qdrant_path(cfg["qdrant_path"])
