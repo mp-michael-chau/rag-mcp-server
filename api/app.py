@@ -134,7 +134,8 @@ def health():
     except Exception as e:
         qdrant_status = f"down: {e}"
     try:
-        req = urllib.request.Request(f"{rag_core.OLLAMA_HOST}/api/tags")
+        probe_path = "/models" if rag_core.is_openai_compatible_host() else "/api/tags"
+        req = urllib.request.Request(f"{rag_core.OLLAMA_HOST}{probe_path}")
         with urllib.request.urlopen(req, timeout=3):
             ollama_status = "ok"
     except Exception as e:
@@ -790,11 +791,19 @@ def ollama_models():
     reachable = False
     error = None
     try:
-        req = urllib.request.Request(f"{rag_core.OLLAMA_HOST}/api/tags")
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-            models = payload.get("models") or []
-            reachable = True
+        if rag_core.is_openai_compatible_host():
+            req = urllib.request.Request(f"{rag_core.OLLAMA_HOST}/models")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+                raw_models = payload.get("data") or []
+                models = [{"name": m["id"], **m} for m in raw_models if m.get("id")]
+                reachable = True
+        else:
+            req = urllib.request.Request(f"{rag_core.OLLAMA_HOST}/api/tags")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+                models = payload.get("models") or []
+                reachable = True
     except Exception as e:
         error = str(e)
 
@@ -819,6 +828,8 @@ def ollama_pull(body: OllamaPullRequest):
     model = body.model.strip()
     if not model:
         raise HTTPException(400, "model must not be empty")
+    if rag_core.is_openai_compatible_host():
+        raise HTTPException(400, "Model pull is only supported for Ollama hosts (manage /v1 models in your gateway)")
 
     def run(ctx):
         ctx.log(f"Pulling Ollama model {model}...")

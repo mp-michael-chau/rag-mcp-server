@@ -98,3 +98,39 @@ def test_validate_config_ollama_host_scheme_and_trailing_slash():
         rag_config.validate_config({"ollama_host": "localhost:11434"})
     with pytest.raises(ValueError):
         rag_config.validate_config({"ollama_host": ""})
+
+
+def test_openai_compatible_v1_embeddings(monkeypatch):
+    import io
+
+    assert rag_core.is_openai_compatible_host("http://127.0.0.1:8800/v1") is True
+    assert rag_core.is_openai_compatible_host("http://127.0.0.1:11434") is False
+
+    captured = {}
+
+    class FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    def fake_urlopen(req, timeout=60):
+        captured["url"] = req.full_url
+        captured["body"] = json.loads(req.data.decode("utf-8"))
+        return FakeResp(json.dumps({
+            "object": "list",
+            "data": [
+                {"index": 1, "embedding": [0.3, 0.4]},
+                {"index": 0, "embedding": [0.1, 0.2]},
+            ],
+        }).encode("utf-8"))
+
+    monkeypatch.setattr(rag_core, "OLLAMA_HOST", "http://127.0.0.1:8800/v1")
+    monkeypatch.setattr(rag_core, "EMBED_MODEL", "Qwen3-Embedding-4B-4bit-DWQ")
+    monkeypatch.setattr(rag_core.urllib.request, "urlopen", fake_urlopen)
+
+    vecs = rag_core.embed_texts(["a", "b"])
+    assert captured["url"] == "http://127.0.0.1:8800/v1/embeddings"
+    assert captured["body"] == {"model": "Qwen3-Embedding-4B-4bit-DWQ", "input": ["a", "b"]}
+    assert vecs == [[0.1, 0.2], [0.3, 0.4]]

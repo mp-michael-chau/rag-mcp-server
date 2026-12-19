@@ -244,59 +244,78 @@ def list_projects():
 
 # 5. Embedding + collection bootstrap
 
-def embed_texts(texts):
-    """Call the Ollama embedding API; raises RuntimeError with a friendly hint when Ollama is unreachable."""
+def is_openai_compatible_host(host: str | None = None) -> bool:
+    """Return True when the configured LLM/embedding host targets an OpenAI-compatible /v1 endpoint."""
+    h = (host if host is not None else OLLAMA_HOST).rstrip("/")
+    return h.endswith("/v1")
+
+
+def _openai_embeddings(model: str, inputs: list, timeout: int = 60) -> list:
     req = urllib.request.Request(
-        f"{OLLAMA_HOST}/api/embed",
-        data=json.dumps({"model": EMBED_MODEL, "input": texts}).encode(),
+        f"{OLLAMA_HOST}/embeddings",
+        data=json.dumps({"model": model, "input": inputs}).encode(),
         headers={"Content-Type": "application/json"},
     )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.load(resp)["data"]
+    return [item["embedding"] for item in sorted(data, key=lambda x: x.get("index", 0))]
+
+
+def embed_texts(texts):
+    """Call the embedding API (Ollama /api/embed or OpenAI-compatible /v1/embeddings)."""
     try:
+        if is_openai_compatible_host():
+            return _openai_embeddings(EMBED_MODEL, texts, timeout=60)
+        req = urllib.request.Request(
+            f"{OLLAMA_HOST}/api/embed",
+            data=json.dumps({"model": EMBED_MODEL, "input": texts}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
         with urllib.request.urlopen(req, timeout=60) as resp:
             return json.load(resp)["embeddings"]
     except (urllib.error.URLError, OSError, KeyError, json.JSONDecodeError) as e:
         raise RuntimeError(
-            f"Cannot connect to Ollama ({OLLAMA_HOST}, model {EMBED_MODEL}): {e}. "
-            "Please make sure Ollama is running (e.g. run `ollama serve`) and the model is downloaded, then retry."
+            f"Cannot connect to LLM service ({OLLAMA_HOST}, model {EMBED_MODEL}): {e}. "
+            "Please make sure Ollama or your OpenAI-compatible gateway is running and the model is loaded, then retry."
         ) from e
 
 
 def embed_page_images(images_b64):
-    """Embed base64 page PNGs with the multimodal model (object input form, one image per
-    entry — see the T0 note at PAGE_EMBED_MODEL). Raises RuntimeError when Ollama is
-    unreachable, mirroring embed_texts."""
-    req = urllib.request.Request(
-        f"{OLLAMA_HOST}/api/embed",
-        data=json.dumps({"model": PAGE_EMBED_MODEL, "input": [{"image": b} for b in images_b64]}).encode(),
-        headers={"Content-Type": "application/json"},
-    )
+    """Embed base64 page PNGs with the multimodal model."""
     try:
+        if is_openai_compatible_host():
+            inputs = [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b}"}} for b in images_b64]
+            return _openai_embeddings(PAGE_EMBED_MODEL, inputs, timeout=PAGE_EMBED_TIMEOUT)
+        req = urllib.request.Request(
+            f"{OLLAMA_HOST}/api/embed",
+            data=json.dumps({"model": PAGE_EMBED_MODEL, "input": [{"image": b} for b in images_b64]}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
         with urllib.request.urlopen(req, timeout=PAGE_EMBED_TIMEOUT) as resp:
             return json.load(resp)["embeddings"]
     except (urllib.error.URLError, OSError, KeyError, json.JSONDecodeError) as e:
         raise RuntimeError(
-            f"Cannot embed page images with Ollama ({OLLAMA_HOST}, model {PAGE_EMBED_MODEL}): {e}. "
-            f"Please make sure Ollama is running (e.g. run `ollama serve`) and the model is downloaded "
-            f"(`ollama pull {PAGE_EMBED_MODEL}`), then retry."
+            f"Cannot embed page images ({OLLAMA_HOST}, model {PAGE_EMBED_MODEL}): {e}. "
+            f"Please make sure the service is running and the model is loaded, then retry."
         ) from e
 
 
 def embed_page_query(query):
-    """Embed a text query for page-image retrieval (EG2 retrieval task prefix on the query side;
-    the page side embeds images alone). Raises RuntimeError when Ollama is unreachable."""
-    req = urllib.request.Request(
-        f"{OLLAMA_HOST}/api/embed",
-        data=json.dumps({"model": PAGE_EMBED_MODEL, "input": [PAGE_QUERY_INSTRUCTION + query]}).encode(),
-        headers={"Content-Type": "application/json"},
-    )
+    """Embed a text query for page-image retrieval."""
     try:
+        if is_openai_compatible_host():
+            return _openai_embeddings(PAGE_EMBED_MODEL, [PAGE_QUERY_INSTRUCTION + query], timeout=60)[0]
+        req = urllib.request.Request(
+            f"{OLLAMA_HOST}/api/embed",
+            data=json.dumps({"model": PAGE_EMBED_MODEL, "input": [PAGE_QUERY_INSTRUCTION + query]}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
         with urllib.request.urlopen(req, timeout=60) as resp:
             return json.load(resp)["embeddings"][0]
     except (urllib.error.URLError, OSError, KeyError, json.JSONDecodeError) as e:
         raise RuntimeError(
-            f"Cannot embed the page query with Ollama ({OLLAMA_HOST}, model {PAGE_EMBED_MODEL}): {e}. "
-            f"Please make sure Ollama is running (e.g. run `ollama serve`) and the model is downloaded "
-            f"(`ollama pull {PAGE_EMBED_MODEL}`), then retry."
+            f"Cannot embed the page query ({OLLAMA_HOST}, model {PAGE_EMBED_MODEL}): {e}. "
+            f"Please make sure the service is running and the model is loaded, then retry."
         ) from e
 
 
@@ -321,21 +340,21 @@ def ensure_collection():
 
 
 def embed_eg2_texts(texts):
-    """Embed plain texts with the page model's text tower (eval tooling: EG2-vs-bge-m3
-    offline comparison; the production text pipeline stays on bge-m3)."""
-    req = urllib.request.Request(
-        f"{OLLAMA_HOST}/api/embed",
-        data=json.dumps({"model": PAGE_EMBED_MODEL, "input": texts}).encode(),
-        headers={"Content-Type": "application/json"},
-    )
+    """Embed plain texts with the page model's text tower."""
     try:
+        if is_openai_compatible_host():
+            return _openai_embeddings(PAGE_EMBED_MODEL, texts, timeout=120)
+        req = urllib.request.Request(
+            f"{OLLAMA_HOST}/api/embed",
+            data=json.dumps({"model": PAGE_EMBED_MODEL, "input": texts}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
         with urllib.request.urlopen(req, timeout=120) as resp:
             return json.load(resp)["embeddings"]
     except (urllib.error.URLError, OSError, KeyError, json.JSONDecodeError) as e:
         raise RuntimeError(
-            f"Cannot embed texts with Ollama ({OLLAMA_HOST}, model {PAGE_EMBED_MODEL}): {e}. "
-            f"Please make sure Ollama is running (e.g. run `ollama serve`) and the model is downloaded "
-            f"(`ollama pull {PAGE_EMBED_MODEL}`), then retry."
+            f"Cannot embed texts ({OLLAMA_HOST}, model {PAGE_EMBED_MODEL}): {e}. "
+            f"Please make sure the service is running and the model is loaded, then retry."
         ) from e
 
 
@@ -426,6 +445,24 @@ def describe_image(image):
         buf = io.BytesIO()
         pil.convert("RGB").save(buf, format="JPEG", quality=85)
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        if is_openai_compatible_host():
+            req = urllib.request.Request(
+                f"{OLLAMA_HOST}/chat/completions",
+                data=json.dumps({
+                    "model": VL_MODEL,
+                    "temperature": 0,
+                    "messages": [{
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": VL_PROMPT},
+                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                        ],
+                    }],
+                }).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=VL_TIMEOUT) as resp:
+                return json.load(resp)["choices"][0]["message"]["content"].strip()
         req = urllib.request.Request(
             f"{OLLAMA_HOST}/api/chat",
             data=json.dumps({
